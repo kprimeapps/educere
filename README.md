@@ -9,6 +9,15 @@ Single-file school management app (`index.html`, vanilla JS + [Supabase](https:/
 | a real institution account name (e.g. `greenfield-academy`) | that school's workspace, after email/password (staff) or phone+PIN (teacher/parent) |
 | `platform` (reserved) | **Platform Console** — create/manage institutions, after a `platform_admins` login |
 
+### Platform console
+Reach it either way:
+
+```
+https://<your-domain>/platform        # URL path
+```
+…or just type `platform` as the account name on the login screen. Both land on the
+platform-admin sign-in (a `platform_admins` account), then the institutions console.
+
 ### Portal deep links
 Teachers and parents can be sent straight to their sign-in:
 

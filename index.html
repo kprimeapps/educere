@@ -5032,6 +5032,15 @@ async function loginRestoreWorkspace() {
   const params      = new URLSearchParams(location.search);
   const schoolParam = (params.get('school') || '').trim().toLowerCase();
   const portalParam = (params.get('portal') || '').trim().toLowerCase();
+  const path        = (location.pathname || '').toLowerCase().replace(/\/+$/, '');
+
+  // 0) Platform console via URL: /platform, ?platform, or ?school=platform
+  if (path.endsWith('/platform') || params.has('platform') || schoolParam === PLATFORM_SLUG) {
+    const slugEl = document.getElementById('login-slug');
+    if (slugEl) slugEl.value = PLATFORM_SLUG;
+    await loginLookupSlug(); // enters platform mode → shows platform admin login
+    return;
+  }
 
   // 1) Deep link wins: /?school=greenfield-academy&portal=teacher
   if (schoolParam) {

@@ -1,0 +1,3 @@
+# Single-page app: every route serves index.html.
+# The slug/param/path (e.g. /platform, /?school=…&portal=…) drives which view loads.
+/*    /index.html    200
