@@ -1,4 +1,4 @@
-# Educere
+# Educore
 
 Single-file school management app (`index.html`, vanilla JS + [Supabase](https://supabase.com)). One deployment serves every institution — the **slug** entered on the login screen is the only differentiator.
 
