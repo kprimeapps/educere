@@ -1,0 +1,11 @@
+# Cloudflare Pages headers
+# Always revalidate the app shell so deploys go live immediately.
+/
+  Cache-Control: no-cache
+/index.html
+  Cache-Control: no-cache
+
+# Basic hardening
+/*
+  X-Content-Type-Options: nosniff
+  Referrer-Policy: strict-origin-when-cross-origin
