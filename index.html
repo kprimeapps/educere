@@ -4129,6 +4129,12 @@
           </div>
         </div>
 
+        <!-- Notices (Everyone + Teachers only) -->
+        <div class="card" style="margin-top:1rem;">
+          <div class="card-header"><div class="card-title">Notice Board</div></div>
+          <div id="tp-notices" style="padding:4px 0;"></div>
+        </div>
+
         <!-- Student Service Status -->
         <div class="card" style="margin-top:1rem;">
           <div class="card-header">
@@ -4173,6 +4179,12 @@
             <div class="card-title">My Children</div>
             <select id="pp-child-select" onchange="ppLoadChild()"></select>
           </div>
+        </div>
+
+        <!-- Notices (Everyone + Parents only) -->
+        <div class="card" style="margin-bottom:1rem;">
+          <div class="card-header"><div class="card-title">Notice Board</div></div>
+          <div id="pp-notices" style="padding:4px 0;"></div>
         </div>
 
         <div id="pp-child-content" style="display:none;">
@@ -4911,6 +4923,7 @@ async function loadSupabaseWorkspace(institutionId) {
   if (typeof ecSyncBoot       === 'function') ecSyncBoot(user.institution_id);
   if (typeof gradesSyncBoot   === 'function') gradesSyncBoot(user.institution_id);
   if (typeof attSyncBoot      === 'function') attSyncBoot(user.institution_id);
+  if (typeof noticesPullFromSupabase === 'function') noticesPullFromSupabase(user.institution_id);
   return user;
 }
 
@@ -11480,7 +11493,8 @@ setTimeout(dashboardRefresh, 200); // fallback if DOMContentLoaded already fired
 
 <script>
 // ── NOTICE BOARD ──
-var noticesData = [
+var NOTICES_KEY = 'educore_notices_v1';
+var DEFAULT_NOTICES = [
   {
     id: 1,
     title: 'End-of-Term Exams — Timetable Released',
@@ -11509,7 +11523,104 @@ var noticesData = [
     audience: 'Parents only'
   }
 ];
-var noticeNextId = 4;
+
+function noticesLoad() {
+  try { var s = localStorage.getItem(NOTICES_KEY); if (s) return JSON.parse(s); } catch(e){}
+  return DEFAULT_NOTICES.slice();
+}
+function noticesSave() { try { localStorage.setItem(NOTICES_KEY, JSON.stringify(noticesData)); } catch(e){} }
+
+var noticesData = noticesLoad();
+var noticeNextId = noticesData.reduce(function(m,n){ return Math.max(m, n.id||0); }, 0) + 1;
+
+// ── Notice sync (per-institution, shared with teacher/parent portals) ──
+function noticeCurrentInstId() {
+  if (typeof currentInstitutionId !== 'undefined' && currentInstitutionId) return currentInstitutionId;
+  if (typeof resolvedInstitution !== 'undefined' && resolvedInstitution && resolvedInstitution.id) return resolvedInstitution.id;
+  return null;
+}
+function noticeToRow(n, instId) {
+  return {
+    institution_id: instId,
+    notice_no: n.notice_no,
+    title: n.title,
+    body: n.body,
+    type: n.type || 'general',
+    audience: n.audience || 'Everyone',
+    posted_by: n.by || 'Admin',
+    posted_at: n.date ? new Date(n.date + 'T00:00:00').toISOString() : new Date().toISOString()
+  };
+}
+function rowToNotice(row, idx) {
+  return {
+    id: idx + 1,
+    notice_no: row.notice_no,
+    title: row.title,
+    body: row.body,
+    type: row.type || 'general',
+    audience: row.audience || 'Everyone',
+    date: (row.posted_at || '').slice(0, 10),
+    by: row.posted_by || 'Admin'
+  };
+}
+async function noticesPushToSupabase(n) {
+  var instId = noticeCurrentInstId();
+  if (typeof eduSupabase === 'undefined' || !eduSupabase || !instId || !n || !n.notice_no) return;
+  try { await eduSupabase.from('notices').upsert(noticeToRow(n, instId), { onConflict: 'institution_id,notice_no' }); }
+  catch(e){ console.warn('[notices] push failed:', e.message); }
+}
+async function noticesDeleteFromSupabase(noticeNo) {
+  var instId = noticeCurrentInstId();
+  if (typeof eduSupabase === 'undefined' || !eduSupabase || !instId || !noticeNo) return;
+  try { await eduSupabase.from('notices').delete().eq('institution_id', instId).eq('notice_no', noticeNo); }
+  catch(e){ console.warn('[notices] delete failed:', e.message); }
+}
+async function noticesPullFromSupabase(institutionId) {
+  var instId = institutionId || noticeCurrentInstId();
+  if (typeof eduSupabase === 'undefined' || !eduSupabase || !instId) return;
+  try {
+    var res = await eduSupabase.from('notices')
+      .select('notice_no,title,body,type,audience,posted_by,posted_at')
+      .eq('institution_id', instId).order('posted_at', { ascending: true });
+    if (res.error) { console.warn('[notices] pull:', res.error.message); return; }
+    if (res.data) {
+      noticesData = res.data.map(rowToNotice);
+      noticeNextId = noticesData.reduce(function(m,n){ return Math.max(m, n.id||0); }, 0) + 1;
+      noticesSave();
+      if (typeof renderNotices   === 'function') renderNotices();
+      if (typeof tpRenderNotices === 'function') tpRenderNotices();
+      if (typeof ppRenderNotices === 'function') ppRenderNotices();
+    }
+  } catch(e){ console.warn('[notices] pull failed:', e.message); }
+}
+
+// ── Portal notice feeds (audience-filtered) ──
+function noticesForAudience(audienceRole) {
+  return noticesData.filter(function(n){
+    var a = n.audience || 'Everyone';
+    return a === 'Everyone' || a === audienceRole;
+  }).slice().reverse();
+}
+function noticeCardHtml(n) {
+  var cls = n.type === 'urgent' ? 'notice urgent' : n.type === 'info' ? 'notice info' : 'notice';
+  return '<div class="' + cls + '">' +
+    '<div class="notice-title">' + escHtml(n.title) + '</div>' +
+    '<div class="notice-body">' + escHtml(n.body) + '</div>' +
+    '<div class="notice-date">' + formatNoticeDate(n.date) + ' · ' + escHtml(n.by || 'Admin') + '</div>' +
+  '</div>';
+}
+function tpRenderNotices() {
+  var el = document.getElementById('tp-notices'); if (!el) return;
+  var items = noticesForAudience('Teachers only');
+  el.innerHTML = items.length ? items.map(noticeCardHtml).join('')
+    : '<div style="color:var(--ink-muted);text-align:center;font-size:12px;padding:12px;">No notices at the moment.</div>';
+}
+function ppRenderNotices() {
+  var el = document.getElementById('pp-notices'); if (!el) return;
+  var items = noticesForAudience('Parents only');
+  el.innerHTML = items.length ? items.map(noticeCardHtml).join('')
+    : '<div style="color:var(--ink-muted);text-align:center;font-size:12px;padding:12px;">No notices at the moment.</div>';
+}
 
 function formatNoticeDate(dateStr) {
   try {
@@ -11556,7 +11667,10 @@ function generatePin() {
 }
 
 function deleteNotice(id) {
-  noticesData = noticesData.filter(function(n){ return n.id !== id; });
+  var n = noticesData.find(function(x){ return x.id === id; });
+  noticesData = noticesData.filter(function(x){ return x.id !== id; });
+  noticesSave();
+  if (n && n.notice_no) noticesDeleteFromSupabase(n.notice_no);
   renderNotices();
 }
 
@@ -11585,15 +11699,19 @@ function postNotice() {
   var now = new Date();
   var dateStr = now.getFullYear() + '-' + String(now.getMonth()+1).padStart(2,'0') + '-' + String(now.getDate()).padStart(2,'0');
 
-  noticesData.push({
-    id:       noticeNextId++,
-    title:    title,
-    type:     typeEl     ? typeEl.value      : 'general',
-    body:     body,
-    date:     dateStr,
-    by:       'Admin',
-    audience: audienceEl ? audienceEl.value  : 'Everyone'
-  });
+  var notice = {
+    id:        noticeNextId++,
+    notice_no: 'NTC' + Date.now(),
+    title:     title,
+    type:      typeEl     ? typeEl.value      : 'general',
+    body:      body,
+    date:      dateStr,
+    by:        'Admin',
+    audience:  audienceEl ? audienceEl.value  : 'Everyone'
+  };
+  noticesData.push(notice);
+  noticesSave();
+  noticesPushToSupabase(notice); // deliver to portals (fire-and-forget)
 
   // Reset form
   if (titleEl)    titleEl.value    = '';
@@ -18850,16 +18968,23 @@ async function ecSyncDrain() {
           }
         } else if (item.table_name === 'ec_enrolments') {
           if (item.op === 'upsert') {
+            // Natural key: one enrolment per (institution, student, activity).
             const { error } = await eduSupabase
               .from('ec_enrolments')
-              .upsert(item.record, { onConflict: 'institution_id,enrol_no' });
+              .upsert(item.record, { onConflict: 'institution_id,student_no,activity_no' });
             if (error) throw error;
           } else if (item.op === 'delete') {
-            const { error } = await eduSupabase
-              .from('ec_enrolments')
-              .delete()
-              .eq('institution_id', item.institution_id)
-              .eq('enrol_no', item.record.enrol_no);
+            // Delete by natural key when available (robust to enrol_no differing
+            // between admin ECE-* and portal EN* ids), else by activity, else enrol_no.
+            let q = eduSupabase.from('ec_enrolments').delete().eq('institution_id', item.institution_id);
+            if (item.record.student_no && item.record.activity_no) {
+              q = q.eq('student_no', item.record.student_no).eq('activity_no', item.record.activity_no);
+            } else if (item.record.activity_no) {
+              q = q.eq('activity_no', item.record.activity_no);
+            } else {
+              q = q.eq('enrol_no', item.record.enrol_no);
+            }
+            const { error } = await q;
             if (error) throw error;
           }
         }
@@ -18965,14 +19090,11 @@ ecSaveActivities = function() {
 // ── Patch ecDeleteActivity → captured before splice ───────
 var _origEcDeleteActivity = ecDeleteActivity;
 ecDeleteActivity = function(id) {
-  // Capture enrolments that will cascade-delete
-  var cascadeEnrols = EC_ENROLMENTS.filter(function(e){ return e.actId === id; });
   _origEcDeleteActivity.apply(this, arguments);
   if (!currentInstitutionId) return;
   ecEnqueue('delete', 'ec_activities', { activity_no: id });
-  cascadeEnrols.forEach(function(e){
-    ecEnqueue('delete', 'ec_enrolments', { enrol_no: e.id });
-  });
+  // Cascade: remove every enrolment for this activity (natural-key delete).
+  ecEnqueue('delete', 'ec_enrolments', { activity_no: id });
   setTimeout(ecSyncDrain, 300);
 };
 
@@ -18991,9 +19113,16 @@ ecSaveEnrolments = function() {
 // ── Patch ecUnenrol → enqueue delete ─────────────────────
 var _origEcUnenrol = ecUnenrol;
 ecUnenrol = function(id) {
+  // Capture the enrolment BEFORE removal so we can delete by natural key
+  // (enrol_no differs between admin ECE-* and portal EN* ids for the same activity).
+  var e = (typeof EC_ENROLMENTS !== 'undefined') ? EC_ENROLMENTS.find(function(x){ return x.id === id; }) : null;
   _origEcUnenrol.apply(this, arguments);
   if (!currentInstitutionId) return;
-  ecEnqueue('delete', 'ec_enrolments', { enrol_no: id });
+  // Only sync a delete if the enrolment was actually removed (user may cancel the confirm).
+  var stillPresent = (typeof EC_ENROLMENTS !== 'undefined') && EC_ENROLMENTS.some(function(x){ return x.id === id; });
+  if (stillPresent) return;
+  if (e) ecEnqueue('delete', 'ec_enrolments', { student_no: e.stuId, activity_no: e.actId, enrol_no: e.id });
+  else   ecEnqueue('delete', 'ec_enrolments', { enrol_no: id });
   setTimeout(ecSyncDrain, 300);
 };
 
@@ -19314,6 +19443,10 @@ function tpLoadDashboard() {
   if (!tpCurrentTeacher) return;
   var t = tpCurrentTeacher;
 
+  // Notice board (Everyone + Teachers only)
+  tpRenderNotices();
+  noticesPullFromSupabase(noticeCurrentInstId());
+
   // Find classes taught by this teacher
   var myClasses = [];
   if (typeof classesData !== 'undefined') {
@@ -19561,6 +19694,8 @@ async function ppLogin() {
       ppCurrentParent = { phone: phone, children: children };
       document.getElementById('pp-login').style.display = 'none';
       document.getElementById('pp-dashboard').style.display = 'block';
+      ppRenderNotices();
+      noticesPullFromSupabase(noticeCurrentInstId());
       var sel = document.getElementById('pp-child-select');
       sel.innerHTML = '<option value="">— Select a child —</option>' +
         children.map(function(c) { return '<option value="' + c.id + '">' + c.name + ' (' + c.cls + ')</option>'; }).join('');
@@ -19593,6 +19728,8 @@ async function ppLogin() {
   ppCurrentParent = { phone: phone, children: children };
   document.getElementById('pp-login').style.display = 'none';
   document.getElementById('pp-dashboard').style.display = 'block';
+  ppRenderNotices();
+  noticesPullFromSupabase(noticeCurrentInstId());
 
   var sel = document.getElementById('pp-child-select');
   sel.innerHTML = '<option value="">— Select a child —</option>' +
@@ -19616,6 +19753,10 @@ function ppInstId() {
 }
 
 async function ppLoadChild() {
+  // Notice board (Everyone + Parents only) — independent of child selection
+  ppRenderNotices();
+  noticesPullFromSupabase(noticeCurrentInstId());
+
   var sel = document.getElementById('pp-child-select');
   var childId = sel ? sel.value : '';
   ppCurrentChildId = childId || null;
